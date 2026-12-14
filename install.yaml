@@ -1,6 +1,48 @@
 name: mysqlsh
 
+pre_install_actions:
+  - |
+    #ddev-description:Check that the database is MySQL 8.4 or newer
+    type="${DDEV_DATABASE%%:*}"
+    version="${DDEV_DATABASE#*:}"
+    major="${version%%.*}"
+    minor="${version#*.}"
+    minor="${minor%%.*}"
+    if [ "${type}" != "mysql" ] || ! [[ "${major}" =~ ^[0-9]+$ && "${minor}" =~ ^[0-9]+$ ]] \
+      || [ "${major}" -lt 8 ] || { [ "${major}" -eq 8 ] && [ "${minor}" -lt 4 ]; }; then
+      echo "This add-on needs MySQL 8.4 or newer, but this project uses ${DDEV_DATABASE}." >&2
+      echo "Change it with 'ddev config --database=mysql:8.4' (or use 'ddev debug migrate-database mysql:8.4' for an existing database)." >&2
+      exit 1
+    fi
+  - |
+    #ddev-description:Check that the Cambrico ddev-mysqlshell add-on isn't installed
+    for file in commands/web/mysqlsh commands/web/mysqlsh-export commands/web/mysqlsh-import web-build/Dockerfile.ddev-mysqlshell; do
+      if [ -e "${DDEV_APPROOT}/.ddev/${file}" ]; then
+        echo "The ddev-mysqlshell add-on is installed (found .ddev/${file}); its commands have the same names as this add-on's." >&2
+        echo "Remove it first with 'ddev add-on remove ddev-mysqlshell', then install this add-on again." >&2
+        exit 1
+      fi
+    done
+
 project_files:
-  - docker-compose.mysqlsh.yaml
+  - db-build/Dockerfile.mysqlsh
+  - commands/db/mysqlsh
+  - commands/host/mysqlsh-export
+  - mysqlsh/host-lib.sh
+  - mysqlsh/dump.sh
+  - commands/host/mysqlsh-import
+  - mysqlsh/load.sh
+
+removal_actions:
+  - |
+    #ddev-description:Remove the MySQL Shell add-on's temporary files
+    rm -rf "${DDEV_APPROOT}/.ddev/.importdb-mysqlsh"
+    for file in host-lib.sh dump.sh load.sh; do
+      path="${DDEV_APPROOT}/.ddev/mysqlsh/${file}"
+      if [ -f "${path}" ] && grep -q '#ddev-generated' "${path}"; then
+        rm -f "${path}"
+      fi
+    done
+    rmdir "${DDEV_APPROOT}/.ddev/mysqlsh" 2>/dev/null || true
 
 ddev_version_constraint: '>= v1.24.10'

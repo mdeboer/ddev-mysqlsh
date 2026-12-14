@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+## #ddev-generated
+## Description: Import a MySQL Shell dump archive or directory
+## Usage: mysqlsh-import <path> [--database=NAME] [--threads=N] [--buffer-size=SIZE] [--no-drop]
+## Example: "ddev mysqlsh-import site.tar" or "ddev mysqlsh-import ~/dumps/site --database=other"
+
+set -euo pipefail
+
+# shellcheck source=mysqlsh/host-lib.sh
+source "${DDEV_APPROOT}/.ddev/mysqlsh/host-lib.sh"
+
+usage() {
+  mysqlsh_die "Usage: ddev mysqlsh-import <path> [--database=NAME] [--threads=N] [--buffer-size=SIZE] [--no-drop]"
+}
+
+database="db"
+threads="auto"
+mode="drop"
+ddl_buffer="$((256 * 1024 * 1024))"
+source_path=""
+
+for arg in "$@"; do
+  case "${arg}" in
+    --database=*) database="${arg#--database=}" ;;
+    --threads=*) threads="${arg#--threads=}"; mysqlsh_validate_threads "${threads}" ;;
+    --buffer-size=*) ddl_buffer="$(mysqlsh_parse_size "${arg#--buffer-size=}")" ;;
+    --no-drop) mode="no-drop" ;;
+    -*) usage ;;
+    *) [ -z "${source_path}" ] || usage; source_path="${arg}" ;;
+  esac
+done
+
+[ -n "${source_path}" ] || usage
+mysqlsh_validate_import_target "${database}"
+source_path="$(mysqlsh_abspath "${source_path}")"
+[ -e "${source_path}" ] || mysqlsh_die "${source_path} does not exist."
+
+not_a_dump="${source_path} is not a MySQL Shell dump (expected one directory with an @.json file)."
+if [ -d "${source_path}" ]; then
+  dump_root="$(mysqlsh_find_dump_root "${source_path}")" || mysqlsh_die "${not_a_dump}"
+fi
+
+mysqlsh_ensure_running
+mysqlsh_require_shell
+mysqlsh_make_tmp
+
+if [ -d "${source_path}" ]; then
+  mkdir -p "${MYSQLSH_TMP_HOST}/dump"
+  cp -R "${dump_root}/." "${MYSQLSH_TMP_HOST}/dump"
+else
+  input="${MYSQLSH_TMP_HOST}/in"
+  mkdir -p "${input}"
+  tar -xf "${source_path}" -C "${input}" || mysqlsh_die "Could not extract ${source_path}."
+  dump_root="$(mysqlsh_find_dump_root "${input}")" || mysqlsh_die "${not_a_dump}"
+  mv "${dump_root}" "${MYSQLSH_TMP_HOST}/dump"
+fi
+
+ddev exec -s db --raw -- bash /mnt/ddev_config/mysqlsh/load.sh \
+  "${database}" "${threads}" "${MYSQLSH_TMP_CONTAINER}/dump" "${mode}" "${ddl_buffer}"
+
+echo "Imported ${source_path} into database ${database}"

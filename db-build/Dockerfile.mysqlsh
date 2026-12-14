@@ -1,0 +1,19 @@
+#ddev-generated
+# Installs MySQL Shell 26.7+ on MySQL 8.4+ db images; other database images are left unchanged.
+RUN set -eu; \
+    server="$(mysqld --version 2>/dev/null || true)"; \
+    case "${server}" in *MariaDB*|"") exit 0 ;; esac; \
+    version="$(printf '%s' "${server}" | sed -nE 's/.*Ver ([0-9]+)\.([0-9]+).*/\1 \2/p')"; \
+    set -- ${version:-0 0}; \
+    if [ "$1" -lt 8 ] || { [ "$1" -eq 8 ] && [ "$2" -lt 4 ]; }; then exit 0; fi; \
+    percona-release enable ps-84-lts release; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends percona-mysql-shell locales; \
+    rm -rf /var/lib/apt/lists/*; \
+    localedef -i en_US -f UTF-8 en_US.UTF-8; \
+    shell="$(mysqlsh --no-defaults --version 2>/dev/null | sed -nE 's/.*Ver ([0-9]+)\.([0-9]+).*/\1 \2/p')"; \
+    set -- ${shell:-0 0}; \
+    if [ "$1" -lt 26 ] || { [ "$1" -eq 26 ] && [ "$2" -lt 7 ]; }; then \
+      echo "MySQL Shell 26.7 or newer is required, got: $(mysqlsh --no-defaults --version 2>&1)" >&2; \
+      exit 1; \
+    fi

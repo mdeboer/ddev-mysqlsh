@@ -33,24 +33,36 @@ setup() {
   export CI=true
   ddev delete -Oy "${PROJNAME}" >/dev/null 2>&1 || true
   cd "${TESTDIR}"
-  run ddev config --project-name="${PROJNAME}" --project-tld=ddev.site
+  run ddev config --project-name="${PROJNAME}" --project-tld=ddev.site --database=mysql:8.4
   assert_success
   run ddev start -y
   assert_success
 }
 
 health_checks() {
-  # Do something useful here that verifies the add-on
-
-  # You can check for specific information in headers:
-  # run curl -sfI https://${PROJNAME}.ddev.site
-  # assert_output --partial "HTTP/2 200"
-  # assert_output --partial "test_header"
-
-  # Or check if some command gives expected output:
-  DDEV_DEBUG=true run ddev launch
+  run ddev exec -s db mysqlsh --no-defaults --version
   assert_success
-  assert_output --partial "FULLURL https://${PROJNAME}.ddev.site"
+  assert_output --regexp 'Ver (2[6-9]|[3-9][0-9])\.'
+
+  run ddev mysqlsh --uri=root:root@127.0.0.1:3306 --sql -e 'SELECT 42 AS answer'
+  assert_success
+  assert_output --partial '42'
+
+  run bash -c "echo 'SELECT DATABASE() AS current_db;' | ddev mysqlsh"
+  assert_success
+  assert_output --regexp 'current_db.*db'
+}
+
+refuses_database() {
+  local database="$1"
+  ddev delete -Oy "${PROJNAME}" >/dev/null 2>&1
+  run ddev config --project-name="${PROJNAME}" --project-tld=ddev.site --database="${database}"
+  assert_success
+  run ddev add-on get "${DIR}"
+  assert_failure
+  assert_output --partial "MySQL 8.4"
+  assert_output --partial "${database}"
+  assert_file_not_exist .ddev/db-build/Dockerfile.mysqlsh
 }
 
 teardown() {
@@ -75,6 +87,27 @@ teardown() {
   health_checks
 }
 
+@test "install refuses a MariaDB project" {
+  set -eu -o pipefail
+  refuses_database mariadb:11.8
+}
+
+@test "install refuses MySQL older than 8.4" {
+  set -eu -o pipefail
+  refuses_database mysql:8.0
+}
+
+@test "install refuses when the Cambrico add-on is present" {
+  set -eu -o pipefail
+  mkdir -p .ddev/commands/web
+  touch .ddev/commands/web/mysqlsh
+  run ddev add-on get "${DIR}"
+  assert_failure
+  assert_output --partial "ddev-mysqlshell"
+  assert_output --partial "ddev add-on remove ddev-mysqlshell"
+  assert_file_not_exist .ddev/commands/db/mysqlsh
+}
+
 # bats test_tags=release
 @test "install from release" {
   set -eu -o pipefail
@@ -84,4 +117,33 @@ teardown() {
   run ddev restart -y
   assert_success
   health_checks
+}
+
+@test "commands explain why after switching away from MySQL 8.4" {
+  set -eu -o pipefail
+  run ddev add-on get "${DIR}"
+  assert_success
+  ddev delete -Oy "${PROJNAME}" >/dev/null 2>&1
+  run ddev config --project-name="${PROJNAME}" --project-tld=ddev.site --database=mariadb:11.8
+  assert_success
+  run ddev start -y
+  assert_success
+  run ddev mysqlsh
+  assert_failure
+  assert_output --partial "MySQL 8.4"
+  assert_output --partial "ddev restart"
+  run ddev mysqlsh-export "${TESTDIR}/x.tar"
+  assert_failure
+  assert_output --partial "MySQL 8.4"
+}
+
+@test "removing the add-on removes its runtime files" {
+  set -eu -o pipefail
+  run ddev add-on get "${DIR}"
+  assert_success
+  mkdir -p .ddev/.importdb-mysqlsh && printf '*\n' > .ddev/.importdb-mysqlsh/.gitignore
+  run ddev add-on remove mysqlsh
+  assert_success
+  assert_dir_not_exist .ddev/.importdb-mysqlsh
+  assert_dir_not_exist .ddev/mysqlsh
 }

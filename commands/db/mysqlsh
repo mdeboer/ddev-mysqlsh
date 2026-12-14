@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+## #ddev-generated
+## Description: Run MySQL Shell (mysqlsh) in the db container
+## Usage: mysqlsh [flags] [args]
+## Example: "ddev mysqlsh" or "ddev mysqlsh --uri=root:root@127.0.0.1:3306 --js" or "echo 'SHOW TABLES;' | ddev mysqlsh"
+## ExecRaw: true
+
+set -euo pipefail
+
+if ! command -v mysqlsh >/dev/null 2>&1; then
+  echo "MySQL Shell is not installed in the db container. Run 'ddev restart' to build it; this add-on needs MySQL 8.4 or newer." >&2
+  exit 1
+fi
+
+if [ "$#" -eq 0 ]; then
+  exec mysqlsh --no-defaults --uri=root:root@127.0.0.1:3306/db --sql
+fi
+
+exec mysqlsh --no-defaults "$@"

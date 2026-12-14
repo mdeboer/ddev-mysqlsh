@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+## #ddev-generated
+## Description: Export a database to a MySQL Shell dump archive
+## Usage: mysqlsh-export [path] [--database=NAME] [--threads=N] [--force]
+## Example: "ddev mysqlsh-export" or "ddev mysqlsh-export ~/dumps/site.tar --threads=4"
+
+set -euo pipefail
+
+# shellcheck source=mysqlsh/host-lib.sh
+source "${DDEV_APPROOT}/.ddev/mysqlsh/host-lib.sh"
+
+usage() {
+  mysqlsh_die "Usage: ddev mysqlsh-export [path] [--database=NAME] [--threads=N] [--force]"
+}
+
+database="db"
+threads="auto"
+force=false
+target=""
+
+for arg in "$@"; do
+  case "${arg}" in
+    --database=*) database="${arg#--database=}" ;;
+    --threads=*) threads="${arg#--threads=}"; mysqlsh_validate_threads "${threads}" ;;
+    --force) force=true ;;
+    -*) usage ;;
+    *) [ -z "${target}" ] || usage; target="${arg}" ;;
+  esac
+done
+
+mysqlsh_validate_db_name "${database}"
+
+default_name="${database}-$(date +%Y%m%d%H%M).mysqlsh.tar"
+target="$(mysqlsh_abspath "${target:-${default_name}}")"
+if [ -d "${target}" ]; then
+  target="${target%/}/${default_name}"
+fi
+
+[ -d "$(dirname "${target}")" ] || mysqlsh_die "Directory $(dirname "${target}") does not exist."
+if [ -e "${target}" ] && [ "${force}" != true ]; then
+  mysqlsh_die "${target} already exists; use --force to overwrite it."
+fi
+
+mysqlsh_ensure_running
+mysqlsh_require_shell
+mysqlsh_make_tmp
+
+ddev exec -s db --raw -- bash /mnt/ddev_config/mysqlsh/dump.sh "${database}" "${threads}" "${MYSQLSH_TMP_CONTAINER}/dump"
+
+mysqlsh_cleanup_add "${target}.partial"
+COPYFILE_DISABLE=1 tar -cf "${target}.partial" -C "${MYSQLSH_TMP_HOST}/dump" .
+mv -f "${target}.partial" "${target}"
+
+echo "Exported database ${database} to ${target}"
